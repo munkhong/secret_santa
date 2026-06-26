@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Secret Santa</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="https://unpkg.com/alpinejs@3.14.1/dist/cdn.min.js"></script>
+</head>
+<body>
+<div x-data="app()" x-init="init()">
+
+  <div class="lang-switcher" @click.outside="showLangMenu = false">
+    <button class="lang-btn" @click="showLangMenu = !showLangMenu" type="button">
+      <span x-text="lang === 'en' ? '🇺🇸' : '🎄'"></span>
+    </button>
+    <ul class="lang-menu" x-show="showLangMenu" x-cloak>
+      <li class="lang-option" :class="{ active: lang === 'en' }" @click="setLang('en')">
+        <span>🇺🇸</span><span>English</span><span class="lang-check" x-show="lang === 'en'">✓</span>
+      </li>
+      <li class="lang-option" :class="{ active: lang === 'santa' }" @click="setLang('santa')">
+        <span>🎄</span><span>Santa Mode</span><span class="lang-check" x-show="lang === 'santa'">✓</span>
+      </li>
+    </ul>
+  </div>
+
+  <div class="overlay" x-show="showSetup" x-cloak>
+    <div class="modal">
+      <h1>🎅 Secret Santa</h1>
+      <p class="sub" x-text="t('configure')"></p>
+
+      <div class="seed-list">
+        <strong x-text="t('seedLabel')"></strong>
+        <div class="seed-tags">
+          <template x-for="m in SEEDS.members" :key="m.name">
+            <span class="seed-tag">
+              <span x-text="m.name"></span>
+              <span class="fam" x-show="m.family_name" x-text="' (' + m.family_name + ')'"></span>
+            </span>
+          </template>
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:.75rem">
+        <div class="field">
+          <label x-text="t('startYearLabel')"></label>
+          <input type="number" min="2000" max="2099" x-model.number="form.startYear">
+        </div>
+        <div class="field">
+          <label x-text="t('yearsLabel')"></label>
+          <input type="number" min="1" x-model.number="form.numYears"
+            :class="{ 'is-invalid': inputErrors.numYears }"
+            @input="checkNum($event, v => form.numYears = v, 10, 'numYears')">
+        </div>
+      </div>
+      <div class="field">
+        <label x-text="t('windowLabel')"></label>
+        <input type="number" min="0" x-model.number="form.historyWindow"
+          :class="{ 'is-invalid': inputErrors.historyWindow }"
+          @input="checkNum($event, v => form.historyWindow = v, 3, 'historyWindow')">
+      </div>
+
+      <button class="btn btn-green btn-full" @click="setup()" :disabled="loading">
+        <span x-show="!loading" x-text="t('startBtn')"></span>
+        <span x-show="loading" x-text="t('startingBtn')"></span>
+      </button>
+    </div>
+  </div>
+
+  <div class="overlay" x-show="showValidation" @click.self="showValidation = false" x-cloak>
+    <div class="modal">
+      <div class="modal-head">
+        <h2 x-text="t('valTitle')"></h2>
+        <button class="icon-btn" @click="showValidation = false">✕</button>
+      </div>
+      <template x-if="validation">
+        <div>
+          <div class="vld-summary" :class="validation.valid ? 'vld-ok' : 'vld-warn'">
+            <span x-text="validation.valid ? '✓' : '⚠'"></span>
+            <span x-text="validation.valid
+              ? t('validAll')
+              : validation.violations.length + ' ' + t('violations')"></span>
+          </div>
+          <div class="vld-list">
+            <template x-for="(v, i) in validation.violations" :key="i">
+              <div class="vld-item" :class="'vld-' + v.type">
+                <div class="vld-badge" x-text="v.type.replace('_', ' ')"></div>
+                <div class="vld-msg">
+                  <template x-if="v.giver && v.receiver">
+                    <span>
+                      <button class="name-link" @click="openMember(v.giver.id); showValidation=false" style="background:none;border:none;cursor:pointer;font:inherit;padding:0">
+                        <span x-text="v.giver.name"></span><span class="fam" x-show="v.giver.family_name" x-text="' (' + v.giver.family_name + ')'"></span>
+                      </button>
+                      <span> → </span>
+                      <button class="name-link" @click="openMember(v.receiver.id); showValidation=false" style="background:none;border:none;cursor:pointer;font:inherit;padding:0">
+                        <span x-text="v.receiver.name"></span><span class="fam" x-show="v.receiver.family_name" x-text="' (' + v.receiver.family_name + ')'"></span>
+                      </button>
+                      <span x-text="' — ' + v.year"></span>
+                    </span>
+                  </template>
+                  <template x-if="v.member">
+                    <button class="name-link" @click="openMember(v.member.id); showValidation=false" style="background:none;border:none;cursor:pointer;font:inherit;padding:0">
+                      <span x-text="v.member.name"></span><span class="fam" x-show="v.member.family_name" x-text="' (' + v.member.family_name + ')'"></span>
+                    </button>
+                  </template>
+                </div>
+                <div class="vld-detail" x-text="v.detail"></div>
+              </div>
+            </template>
+          </div>
+        </div>
+      </template>
+    </div>
+  </div>
+
+  <div class="overlay" x-show="showAddFamily" @click.self="showAddFamily = false" x-cloak>
+    <div class="modal">
+      <div class="modal-head">
+        <h2 x-text="t('addFamilyTitle')"></h2>
+        <button class="icon-btn" @click="showAddFamily = false">✕</button>
+      </div>
+      <div class="field">
+        <label x-text="t('familyNameLabel')"></label>
+        <input type="text" x-model="addFamilyForm.name" @keydown.enter="submitAddFamily()" :placeholder="t('familyPlaceholder')">
+      </div>
+      <button class="btn btn-green btn-full" @click="submitAddFamily()" :disabled="!addFamilyForm.name.trim()" x-text="t('addFamilySubmit')"></button>
+    </div>
+  </div>
+
+  <div class="overlay" x-show="showAddMember" @click.self="showAddMember = false" x-cloak>
+    <div class="modal">
+      <div class="modal-head">
+        <h2 x-text="t('addMemberTitle')"></h2>
+        <button class="icon-btn" @click="showAddMember = false">✕</button>
+      </div>
+      <div class="field">
+        <label x-text="t('memberNameLabel')"></label>
+        <input type="text" x-model="addMemberForm.name" @keydown.enter="submitAddMember()" :placeholder="t('memberPlaceholder')">
+      </div>
+      <div class="field">
+        <label><span x-text="t('familyLabel')"></span> <span style="font-weight:400;color:var(--muted)">(optional)</span></label>
+        <select x-model="addMemberForm.family_id">
+          <option value="" x-text="t('noFamily')"></option>
+          <template x-for="f in familyGroups" :key="f.id">
+            <option :value="f.id" x-text="f.name"></option>
+          </template>
+        </select>
+      </div>
+      <button class="btn btn-green btn-full" @click="submitAddMember()" :disabled="!addMemberForm.name.trim()" x-text="t('addMemberSubmit')"></button>
+    </div>
+  </div>
+
+  <div class="panel-backdrop" x-show="showMemberPanel" @click="closeMemberPanel()" x-cloak></div>
+  <div class="member-panel" x-show="showMemberPanel" x-cloak>
+    <template x-if="memberDetail">
+      <div style="display:contents">
+        <div class="panel-head">
+          <div>
+            <h3 x-text="memberDetail.name"></h3>
+            <p class="panel-meta">
+              <span x-show="memberDetail.family_name" x-text="memberDetail.family_name + ' family · '"></span>
+              <span x-text="memberDetail.active ? t('activeStatus') : t('inactiveStatus')"></span>
+            </p>
+          </div>
+          <button class="icon-btn" @click="closeMemberPanel()">✕</button>
+        </div>
+        <div class="panel-body">
+          <p class="section-label" style="margin-bottom:.75rem" x-text="t('historyLabel')"></p>
+          <div x-show="memberDetail.history.length === 0" class="empty-sm" x-text="t('noHistory')"></div>
+          <template x-for="h in memberDetail.history" :key="h.year">
+            <div class="history-row">
+              <span class="yr-badge" x-text="h.year"></span>
+              <div class="history-lines">
+                <div x-show="h.gave_to">
+                  <span x-text="t('gaveTo') + ' '"></span>
+                  <span class="name-link" @click="openMember(h.gave_to.id)" x-text="h.gave_to.name"></span>
+                </div>
+                <div x-show="h.received_from">
+                  <span x-text="t('receivedFrom') + ' '"></span>
+                  <span class="name-link" @click="openMember(h.received_from.id)" x-text="h.received_from.name"></span>
+                </div>
+              </div>
+            </div>
+          </template>
+        </div>
+      </div>
+    </template>
+  </div>
+
+  <div class="app" x-show="!showSetup" x-cloak>
+
+    <header>
+      <h1>
+        <span class="santa-wrap" @click="santaClick()">
+          <span class="santa-icon" :class="{ 'santa-talking': hohoActive }">🎅</span>
+          <span class="hoho-bubble" x-show="hohoActive" x-text="hohoText"></span>
+        </span>
+        Secret Santa
+      </h1>
+      <span class="stat" x-text="members.length + ' members · window: ' + historyWindow + ' yr · next: ' + currentYear"></span>
+    </header>
+
+    <div class="sim-bar">
+      <label x-text="t('from')"></label>
+      <input type="number" x-model.number="simFrom.startYear" min="2000" max="2099">
+      <span class="sep">for</span>
+      <input type="number" x-model.number="simFrom.numYears" min="1"
+        :class="{ 'is-invalid': inputErrors.simNumYears }"
+        @input="checkNum($event, v => simFrom.numYears = v, 1, 'simNumYears')">
+      <span class="sep">yrs · window</span>
+      <input type="number" x-model.number="simFrom.historyWindow" min="0"
+        :class="{ 'is-invalid': inputErrors.simHistoryWindow }"
+        @input="checkNum($event, v => simFrom.historyWindow = v, 3, 'simHistoryWindow')">
+      <button class="btn btn-green btn-sm" @click="simulateFrom()" :disabled="loading">
+        <span x-show="!loading" x-text="t('runBtn')"></span>
+        <span x-show="loading">…</span>
+      </button>
+    </div>
+
+    <div class="year-row">
+      <template x-for="yr in drawYears" :key="yr">
+        <button
+          class="year-pill"
+          :class="{ active: selectedYear === yr, invalid: drawInfo[yr] && !drawInfo[yr].is_valid }"
+          @click="selectYear(yr)"
+          :title="drawInfo[yr] && !drawInfo[yr].is_valid ? t('drawFailed') : ''"
+          x-text="(drawInfo[yr] && !drawInfo[yr].is_valid ? '⚠ ' : '') + yr"
+        ></button>
+      </template>
+    </div>
+
+    <div x-show="draw" class="card" :class="{ 'card-failed': draw && !draw.is_valid }">
+      <h2 x-text="(draw && !draw.is_valid ? '⚠ ' : '') + 'Draw ' + selectedYear"></h2>
+      <div x-show="draw && !draw.is_valid" class="draw-error">
+        <span class="icon">⚠</span>
+        <span class="msg" x-text="draw && draw.error"></span>
+      </div>
+      <div x-show="draw && draw.is_valid" class="pairs">
+        <template x-for="a in (draw ? draw.assignments : [])" :key="a.giver.id">
+          <div class="pair">
+            <button class="name-link" @click="openMember(a.giver.id)" x-text="a.giver.name" style="background:none;border:none;text-align:left;font-family:inherit;font-size:inherit;cursor:pointer;padding:0"></button>
+            <span class="arrow">→</span>
+            <button class="name-link" @click="openMember(a.receiver.id)" x-text="a.receiver.name" style="background:none;border:none;text-align:left;font-family:inherit;font-size:inherit;cursor:pointer;padding:0"></button>
+          </div>
+        </template>
+      </div>
+    </div>
+
+    <div x-show="!draw && drawYears.length === 0" class="empty" x-text="t('noDraws')"></div>
+
+    <div class="section-row">
+      <span class="section-label"><span x-text="t('families')"></span> <span class="section-hint" x-text="t('familiesHint')"></span></span>
+      <button class="btn btn-outline btn-sm" @click="showAddFamily = true" x-text="t('addFamilyBtn')"></button>
+    </div>
+    <div x-show="familyGroups.length === 0" class="empty-sm" style="margin-bottom:1.5rem" x-text="t('noFamilies')"></div>
+    <div class="family-grid" x-show="familyGroups.length > 0">
+      <template x-for="f in familyGroups" :key="f.id">
+        <div class="family-card">
+          <h4 x-text="f.name"></h4>
+          <template x-for="m in f.members" :key="m.id">
+            <button class="family-member" @click="openMember(m.id)" x-text="m.name"></button>
+          </template>
+          <div x-show="f.members.length === 0" style="font-size:.875rem;color:var(--muted)" x-text="t('noMembers')"></div>
+        </div>
+      </template>
+    </div>
+
+    <div class="section-row">
+      <span class="section-label"><span x-text="t('members')"></span> <span class="section-hint" x-text="t('membersHint')"></span></span>
+      <button class="btn btn-outline btn-sm" @click="openAddMember()" x-text="t('addMemberBtn')"></button>
+    </div>
+    <div class="chips">
+      <template x-for="m in members" :key="m.id">
+        <button class="chip" @click="openMember(m.id)">
+          <span x-text="m.name"></span>
+          <span class="fam" x-show="m.family_name" x-text="' (' + m.family_name + ')'"></span>
+        </button>
+      </template>
+    </div>
+
+    <div class="actions">
+      <button class="btn btn-green" @click="simulateNext()" :disabled="loading">
+        <span x-show="!loading" x-text="t('simulate') + ' ' + currentYear + ' →'"></span>
+        <span x-show="loading" x-text="t('runningBtn')"></span>
+      </button>
+      <button class="btn btn-outline" @click="openValidate()" :disabled="loading" x-text="t('validateBtn')"></button>
+      <button class="btn btn-outline" @click="startOver()" x-text="t('startOver')"></button>
+    </div>
+
+  </div>
+
+  <div class="toast" x-show="errorMsg" x-text="errorMsg" x-cloak></div>
+
+</div>
+
+<script>
+  const SEEDS = {
+    families: ["Corleone", "Tattaglia", "Barzini"],
+    members: [
+      { name: "Michael", family_name: "Corleone" },
+      { name: "Sonny",   family_name: "Corleone" },
+      { name: "Fredo",   family_name: "Corleone" },
+      { name: "Philip",  family_name: "Tattaglia" },
+      { name: "Bruno",   family_name: "Tattaglia" },
+      { name: "Emilio",  family_name: "Barzini" },
+      { name: "Carlo" },
+      { name: "Luca" },
+      { name: "Tom" },
+      { name: "Sal" },
+    ],
+  };
+
+  const STRINGS = {
+    en: {
+      configure:       "Configure a new simulation. Seed members are shown below.",
+      seedLabel:       "Seed members",
+      startYearLabel:  "Start year",
+      yearsLabel:      "Years to simulate",
+      windowLabel:     "History window (no-repeat years)",
+      startBtn:        "Start Simulation",
+      startingBtn:     "Simulating…",
+      valTitle:        "Validation",
+      addFamilyTitle:  "Add Family",
+      familyNameLabel: "Family name",
+      familyPlaceholder: "e.g. Williams",
+      addFamilySubmit: "Add Family",
+      addMemberTitle:  "Add Member",
+      memberNameLabel: "Name",
+      memberPlaceholder: "e.g. Grace",
+      familyLabel:     "Family",
+      noFamily:        "— No family —",
+      families:        "Families",
+      familiesHint:    "— click a name for details",
+      members:         "Members",
+      membersHint:     "— click for details",
+      addFamilyBtn:    "+ Add Family",
+      addMemberBtn:    "+ Add Member",
+      noDraws:         "No draws yet — use the bar above to simulate.",
+      noFamilies:      "No families yet.",
+      noMembers:       "No members",
+      from:            "From",
+      simulate:        "Simulate",
+      runBtn:          "Run",
+      runningBtn:      "Running draw…",
+      drawFailed:      "Draw failed",
+      validateBtn:     "Validate",
+      startOver:       "Start over",
+      historyLabel:    "History",
+      noHistory:       "Not in any completed draw yet.",
+      gaveTo:          "gave to",
+      receivedFrom:    "received from",
+      activeStatus:    "active",
+      inactiveStatus:  "inactive",
+      validAll:        "All draws are valid — no violations found.",
+      violations:      "violation(s) found.",
+      langToggle:      "🎅 Santa Mode",
+    },
+    santa: {
+      configure:       "Ho ho ho! Set up your festive gift draw, little helper! 🎄",
+      seedLabel:       "Nice List",
+      startYearLabel:  "First Christmas 🎄",
+      yearsLabel:      "Christmases to run",
+      windowLabel:     "No-repeat window (yrs)",
+      startBtn:        "🎁 Let it Snow!",
+      startingBtn:     "🎅 Santa is busy…",
+      valTitle:        "🎅 Naughty or Nice?",
+      addFamilyTitle:  "Add Elf Clan 🧝",
+      familyNameLabel: "Clan name",
+      familyPlaceholder: "e.g. Candy Canes",
+      addFamilySubmit: "Add Clan",
+      addMemberTitle:  "Add Elf 🧝",
+      memberNameLabel: "Elf name",
+      memberPlaceholder: "e.g. Jingle",
+      familyLabel:     "Clan",
+      noFamily:        "— No clan —",
+      families:        "Elf Clans",
+      familiesHint:    "— click for details",
+      members:         "Nice List",
+      membersHint:     "— click for details",
+      addFamilyBtn:    "+ Add Clan",
+      addMemberBtn:    "+ Add Elf",
+      noDraws:         "No gifts yet — use the workshop above! 🎄",
+      noFamilies:      "No clans yet.",
+      noMembers:       "No elves",
+      from:            "From",
+      simulate:        "Draw",
+      runBtn:          "🏃",
+      runningBtn:      "🎅 Santa is choosing…",
+      drawFailed:      "Santa got confused ⚠",
+      validateBtn:     "📋 Check the List",
+      startOver:       "🎠 Back to Workshop",
+      historyLabel:    "Gift History 🎁",
+      noHistory:       "Not on the nice list yet!",
+      gaveTo:          "🎁 gave to",
+      receivedFrom:    "🎀 got from",
+      activeStatus:    "elf active",
+      inactiveStatus:  "on holiday",
+      validAll:        "Nice list approved — no violations! ✓",
+      violations:      "naughty violation(s) found! ⚠",
+      langToggle:      "EN",
+    },
+  };
+
+  function app() {
+    return {
+      SEEDS,
+      showSetup:      true,
+      loading:        false,
+      errorMsg:       null,
+
+      lang: localStorage.getItem('ss_lang') || 'en',
+      showLangMenu: false,
+      t(key) { return (STRINGS[this.lang] && STRINGS[this.lang][key]) || STRINGS.en[key] || key; },
+      setLang(code) { this.lang = code; localStorage.setItem('ss_lang', code); this.showLangMenu = false; },
+
+      form: { startYear: new Date().getFullYear() - 10, numYears: 10, historyWindow: 3 },
+      simFrom: { startYear: new Date().getFullYear() - 10, numYears: 10, historyWindow: 3 },
+      inputErrors: { numYears: '', historyWindow: '', simNumYears: '', simHistoryWindow: '' },
+
+      members:      [],
+      familyGroups: [],
+      drawYears:    [],
+      drawInfo:     {},
+      selectedYear: null,
+      currentYear:  null,
+      historyWindow: 3,
+      draw:         null,
+
+      santaClicks: 0,
+      hohoActive:  false,
+      hohoText:    '',
+
+      santaClick() {
+        if (this.hohoActive) return;
+        if (++this.santaClicks < 3) return;
+        this.santaClicks = 0;
+        const msg = 'HO HO HO! Merry Christmas! 🎄';
+        this.hohoActive = true; this.hohoText = '';
+        let i = 0;
+        const tick = setInterval(() => {
+          this.hohoText += msg[i++];
+          if (i >= msg.length) { clearInterval(tick); setTimeout(() => { this.hohoActive = false; }, 2500); }
+        }, 75);
+      },
+
+      showValidation:  false,
+      validation:      null,
+      showMemberPanel: false,
+      memberDetail:    null,
+      showAddFamily:   false,
+      showAddMember:   false,
+      addFamilyForm:   { name: "" },
+      addMemberForm:   { name: "", family_id: "" },
+
+      async init() {
+        const status = await this._get("/api/status");
+        if (status && status.draw_info.length > 0) {
+          this.currentYear   = status.current_year;
+          this.historyWindow = status.history_window;
+          this._applyDrawInfo(status.draw_info);
+          this.simFrom = {
+            startYear:     status.draw_info[0]?.year ?? status.current_year,
+            numYears:      status.draw_info.length,
+            historyWindow: status.history_window,
+          };
+          this.showSetup = false;
+          await this.loadData();
+          if (this.drawYears.length) await this.selectYear(this.drawYears[this.drawYears.length - 1]);
+        }
+      },
+
+      async loadData() {
+        const [m, f] = await Promise.all([
+          this._get("/api/members"),
+          this._get("/api/families"),
+        ]);
+        this.members      = m ?? [];
+        this.familyGroups = f ?? [];
+      },
+
+      async setup() {
+        this.loading = true;
+        const res = await this._post("/api/setup", {
+          families:       SEEDS.families,
+          members:        SEEDS.members,
+          start_year:     this.form.startYear,
+          num_years:      this.form.numYears,
+          history_window: this.form.historyWindow,
+        });
+        if (res) {
+          this.currentYear   = res.current_year;
+          this.historyWindow = this.form.historyWindow;
+          this.members       = res.members;
+          this.familyGroups  = res.families;
+          this._applyDrawInfo(res.draw_info);
+          this.simFrom = {
+            startYear:     this.form.startYear,
+            numYears:      this.form.numYears,
+            historyWindow: this.form.historyWindow,
+          };
+          this.showSetup = false;
+          if (this.drawYears.length) await this.selectYear(this.drawYears[this.drawYears.length - 1]);
+        }
+        this.loading = false;
+      },
+
+      async selectYear(yr) {
+        this.selectedYear = yr;
+        this.draw = await this._get(`/api/draws/${yr}`);
+      },
+
+      async simulateNext() {
+        this.loading = true;
+        const res = await this._post("/api/draws/next");
+        if (res) {
+          if (!this.drawYears.includes(res.year)) this.drawYears = [...this.drawYears, res.year];
+          this.drawInfo = { ...this.drawInfo, [res.year]: { is_valid: res.is_valid } };
+          this.currentYear = res.year + 1;
+          await this.selectYear(res.year);
+        }
+        this.loading = false;
+      },
+
+      async simulateFrom() {
+        this.loading = true;
+        const res = await this._post("/api/setup", {
+          families:       SEEDS.families,
+          members:        SEEDS.members,
+          start_year:     this.simFrom.startYear,
+          num_years:      this.simFrom.numYears,
+          history_window: this.simFrom.historyWindow,
+        });
+        if (res) {
+          this.currentYear   = res.current_year;
+          this.historyWindow = this.simFrom.historyWindow;
+          this.members       = res.members;
+          this.familyGroups  = res.families;
+          this._applyDrawInfo(res.draw_info);
+          if (this.drawYears.length) await this.selectYear(this.drawYears[this.drawYears.length - 1]);
+        }
+        this.loading = false;
+      },
+
+      async openValidate() {
+        const res = await this._get("/api/validate");
+        if (res) { this.validation = res; this.showValidation = true; }
+      },
+
+      async openMember(id) {
+        const detail = await this._get(`/api/members/${id}`);
+        if (detail) { this.memberDetail = detail; this.showMemberPanel = true; }
+      },
+
+      closeMemberPanel() {
+        this.showMemberPanel = false;
+        this.memberDetail    = null;
+      },
+
+      openAddMember() {
+        this.addMemberForm = { name: "", family_id: "" };
+        this.showAddMember = true;
+      },
+
+      async submitAddFamily() {
+        const name = this.addFamilyForm.name.trim();
+        if (!name) return;
+        const res = await this._post("/api/families", { name });
+        if (res) {
+          this.familyGroups  = [...this.familyGroups, res];
+          this.showAddFamily = false;
+          this.addFamilyForm = { name: "" };
+        }
+      },
+
+      async submitAddMember() {
+        const name = this.addMemberForm.name.trim();
+        if (!name) return;
+        const body = { name };
+        if (this.addMemberForm.family_id) body.family_id = this.addMemberForm.family_id;
+        const res = await this._post("/api/members", body);
+        if (res) {
+          await this.loadData();
+          this.showAddMember = false;
+          this.addMemberForm = { name: "", family_id: "" };
+        }
+      },
+
+      startOver() {
+        this.draw = null; this.drawYears = []; this.drawInfo = {}; this.selectedYear = null;
+        this.members = []; this.familyGroups = []; this.showSetup = true;
+        this.inputErrors = { numYears: '', historyWindow: '', simNumYears: '' };
+      },
+
+      _applyDrawInfo(info) {
+        if (!info) return;
+        const map = {};
+        info.forEach(d => { map[d.year] = d; });
+        this.drawInfo  = { ...this.drawInfo, ...map };
+        this.drawYears = Object.keys(this.drawInfo).map(Number).sort((a, b) => a - b);
+      },
+
+      async _get(url)           { return this._req(url, {}); },
+      async _post(url, body)    { return this._req(url, { method: "POST", headers: body ? {"Content-Type":"application/json"} : {}, body: body ? JSON.stringify(body) : undefined }); },
+
+      async _req(url, opts) {
+        try {
+          const r = await fetch(url, opts);
+          if (!r.ok) { const e = await r.json().catch(() => ({})); this._showError(e.detail ?? (r.status >= 500 ? 'Server error — check the console.' : `Error ${r.status}`)); return null; }
+          return r.json();
+        } catch { this._showError("Network error — is the server running?"); return null; }
+      },
+
+      checkNum(event, setter, defaultVal, errorKey) {
+        const v = parseInt(event.target.value, 10);
+        if (!isNaN(v) && v >= 100) {
+          setter(defaultVal);
+          event.target.value = defaultVal;
+          this.inputErrors[errorKey] = true;
+        } else {
+          this.inputErrors[errorKey] = '';
+        }
+      },
+
+      _showError(msg) { this.errorMsg = msg; setTimeout(() => { this.errorMsg = null; }, 4000); },
+    };
+  }
+</script>
+</body>
+</html>
